@@ -15,6 +15,22 @@ const FRONT_Z = 3.5; // closest a fish may come to the camera
 const MID_Z = (BACK_Z + FRONT_Z) / 2;
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
+
+/**
+ * Light fades with depth in real water: patch three.js fog so its colour gets brighter
+ * near the surface and darker near the bottom (by world height).
+ */
+function installDepthFog() {
+  const C = THREE.ShaderChunk;
+  if (C.fog_fragment.includes('vFogY')) return;
+  C.fog_pars_vertex = '#ifdef USE_FOG\n  varying float vFogDepth;\n  varying float vFogY;\n#endif';
+  C.fog_vertex = '#ifdef USE_FOG\n  vFogDepth = - mvPosition.z;\n  vFogY = (inverse(viewMatrix) * mvPosition).y;\n#endif';
+  C.fog_pars_fragment = C.fog_pars_fragment.replace('varying float vFogDepth;', 'varying float vFogDepth;\n  varying float vFogY;');
+  C.fog_fragment = C.fog_fragment.replace(
+    'gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );',
+    'vec3 fogC = fogColor * mix(0.6, 1.25, smoothstep(-4.0, 3.5, vFogY));\n  gl_FragColor.rgb = mix( gl_FragColor.rgb, fogC, fogFactor );',
+  );
+}
 const tanHalf = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
 
 function canvasTexture(w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => void) {
@@ -176,19 +192,28 @@ const skyTexture = () => canvasTexture(512, 256, (ctx) => {
 });
 
 /** Underside of the water surface: bright, shimmering, slightly see-through. */
+/**
+ * Underside of the water surface. Looking up steeply you see bright light coming through
+ * a rippling surface; towards the horizon the surface reflects the deep water instead
+ * (total internal reflection), so it darkens into the fog.
+ */
 const surfaceMaterial = () => new THREE.ShaderMaterial({
   side: THREE.DoubleSide,
   transparent: true,
   depthWrite: false,
-  uniforms: { uTime: { value: 0 }, uFog: { value: WATER_SRGB } },
+  uniforms: { uTime: { value: 0 }, uFog: { value: WATER_SRGB }, uFront: { value: TANK_FRONT } },
   vertexShader: /* glsl */ `
     uniform float uTime;
+    uniform float uFront;
     varying vec2 vP;
     varying float vDepth;
     void main() {
       vec3 p = position;
       vP = (modelMatrix * vec4(p, 1.0)).xz;
-      p.z += sin(vP.x * 1.7 + uTime * 1.6) * 0.05 + sin(vP.y * 2.3 + uTime * 1.2) * 0.04;
+      // Same wave as the water line at the front edge, so both stay joined; extra ripples further back.
+      float k = clamp((uFront - vP.y) / 3.0, 0.0, 1.0);
+      float lineWave = sin(vP.x * 2.2 + uTime * 2.0) * 0.05 + sin(vP.x * 5.1 - uTime * 2.7) * 0.02;
+      p.z += lineWave * (1.0 - 0.5 * k) + k * (sin(vP.x * 1.7 + uTime * 1.6) * 0.05 + sin(vP.y * 2.3 + uTime * 1.2) * 0.04);
       vec4 mv = modelViewMatrix * vec4(p, 1.0);
       vDepth = -mv.z;
       gl_Position = projectionMatrix * mv;
@@ -198,13 +223,23 @@ const surfaceMaterial = () => new THREE.ShaderMaterial({
     uniform vec3 uFog;
     varying vec2 vP;
     varying float vDepth;
+    // Cheap caustic-like web: bright thin lines where warped sine waves meet.
+    float web(vec2 p, float t) {
+      for (int i = 0; i < 3; i++) {
+        p += vec2(sin(p.y * 1.4 + t), cos(p.x * 1.2 - t * 0.8)) * 0.5;
+      }
+      return pow(1.0 - abs(sin(p.x) * sin(p.y)), 6.0);
+    }
     void main() {
-      vec2 p = vP * 2.0;
-      float r = sin(p.x * 1.3 + sin(p.y * 1.7 + uTime) + uTime * 0.7) * sin(p.y * 1.1 + sin(p.x * 1.4 - uTime * 0.8));
-      float shine = smoothstep(0.55, 1.0, r);
-      vec3 c = mix(vec3(0.35, 0.75, 0.9), vec3(0.85, 0.98, 1.0), shine);
+      vec2 p = vP * 1.6;
+      float t = uTime * 0.6;
+      float w = web(p, t) * 0.6 + web(p * 1.9 + 4.0, t * 1.3) * 0.4;
+      float near = 1.0 - smoothstep(4.0, 22.0, vDepth);
+      vec3 deepRefl = uFog * 0.85;
+      vec3 lit = vec3(0.42, 0.78, 0.88) + vec3(0.55, 0.45, 0.35) * w * 0.9;
+      vec3 c = mix(deepRefl, lit, near);
       float fog = 1.0 - exp(-pow(vDepth * 0.04, 2.0));
-      gl_FragColor = vec4(mix(c, uFog, fog), mix(0.8, 1.0, fog));
+      gl_FragColor = vec4(mix(c, uFog, fog), mix(0.92, 1.0, fog));
     }`,
 });
 
@@ -410,6 +445,9 @@ export class Aquarium {
   onCountChange: () => void = () => {};
   private waterLine!: THREE.Mesh;
   private schools!: FarSchools;
+  private snow!: THREE.Points;
+  private band!: THREE.Mesh;
+  private bandBase!: Float32Array;
   private waterLineBase!: Float32Array;
   private bubbles!: THREE.Points;
   private bubbleSpeed: number[] = [];
@@ -423,6 +461,7 @@ export class Aquarium {
   private foodMats = ['#c8742c', '#a8551e', '#e09a3c'].map((c) => new THREE.MeshLambertMaterial({ color: c, emissive: new THREE.Color(c).multiplyScalar(0.25) }));
 
   async init(parent: HTMLElement) {
+    installDepthFog();
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -498,7 +537,7 @@ export class Aquarium {
     this.decor.add(sky);
 
     // Underside of the water surface, all the way to the horizon.
-    const surface = new THREE.Mesh(new THREE.PlaneGeometry(wideW, TANK_FRONT - FAR_Z, 40, 40), surfaceMaterial());
+    const surface = new THREE.Mesh(new THREE.PlaneGeometry(wideW, TANK_FRONT - FAR_Z, 960, 30), surfaceMaterial());
     surface.rotation.x = -Math.PI / 2;
     surface.position.set(0, this.surfaceY, (TANK_FRONT + FAR_Z) / 2);
     surface.renderOrder = 2;
@@ -506,18 +545,45 @@ export class Aquarium {
     this.decor.add(surface);
 
     // The water line: a wavy bright band, animated in update().
-    const lineGeo = new THREE.PlaneGeometry(60, 0.09, 200, 1);
+    const lineGeo = new THREE.PlaneGeometry(60, 0.045, 720, 1);
     this.waterLineBase = new Float32Array(lineGeo.attributes.position.array);
-    this.waterLine = new THREE.Mesh(lineGeo, new THREE.MeshBasicMaterial({ color: '#f2fcff', fog: false, transparent: true, opacity: 0.95 }));
+    this.waterLine = new THREE.Mesh(lineGeo, new THREE.MeshBasicMaterial({ color: '#ffffff', fog: false, transparent: true, opacity: 0.85 }));
     this.waterLine.position.set(0, this.surfaceY, TANK_FRONT);
     this.waterLine.renderOrder = 3;
     this.decor.add(this.waterLine);
+    // Just under the meniscus the surface mirrors the water: a soft darker band fading down.
     const band = new THREE.Mesh(
-      new THREE.PlaneGeometry(60, 0.25),
-      new THREE.MeshBasicMaterial({ color: '#7fd8f5', fog: false, transparent: true, opacity: 0.35, depthWrite: false }),
+      new THREE.PlaneGeometry(60, 0.35, 720, 1),
+      new THREE.MeshBasicMaterial({
+        fog: false, transparent: true, depthWrite: false,
+        map: canvasTexture(4, 64, (ctx) => {
+          const g = ctx.createLinearGradient(0, 0, 0, 64);
+          g.addColorStop(0, 'rgba(10,70,100,0.55)');
+          g.addColorStop(1, 'rgba(10,70,100,0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, 4, 64);
+        }),
+      }),
     );
-    band.position.set(0, this.surfaceY - 0.15, TANK_FRONT - 0.01);
+    band.position.set(0, this.surfaceY - 0.19, TANK_FRONT - 0.01);
     this.decor.add(band);
+    this.band = band;
+    this.bandBase = new Float32Array(band.geometry.attributes.position.array);
+
+    // Marine snow: tiny particles drifting in the water, which sells the depth.
+    const nSnow = 260;
+    const sp = new Float32Array(nSnow * 3);
+    for (let i = 0; i < nSnow; i++) {
+      sp[i * 3] = rand(-6, 6);
+      sp[i * 3 + 1] = rand(this.floorY, this.surfaceY);
+      sp[i * 3 + 2] = rand(BACK_Z - 6, FRONT_Z + 1);
+    }
+    const snowGeo = new THREE.BufferGeometry();
+    snowGeo.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+    this.snow = new THREE.Points(snowGeo, new THREE.PointsMaterial({
+      color: '#e8fbff', size: 0.03, transparent: true, opacity: 0.55, depthWrite: false, sizeAttenuation: true,
+    }));
+    this.decor.add(this.snow);
 
     // Rocks near the fish.
     const rockMat = new THREE.MeshStandardMaterial({ color: '#8a7f73', flatShading: true, roughness: 1 });
@@ -773,19 +839,28 @@ export class Aquarium {
     this.schools.update(this.time, dt);
     for (const m of this.shaderMats) m.uniforms.uTime.value = this.time;
 
-    // Water line waves.
-    const lp = this.waterLine.geometry.attributes.position as THREE.BufferAttribute;
-    const la = lp.array as Float32Array;
-    for (let i = 0; i < la.length; i += 3) {
-      const x = this.waterLineBase[i];
-      la[i + 1] = this.waterLineBase[i + 1] + Math.sin(x * 2.2 + this.time * 2) * 0.05 + Math.sin(x * 5.1 - this.time * 2.7) * 0.02;
+    // Water line waves (same formula as the surface shader's front edge).
+    const wave = (x: number) => Math.sin(x * 2.2 + this.time * 2) * 0.05 + Math.sin(x * 5.1 - this.time * 2.7) * 0.02;
+    for (const [mesh, base] of [[this.waterLine, this.waterLineBase], [this.band, this.bandBase]] as const) {
+      const lp = mesh.geometry.attributes.position as THREE.BufferAttribute;
+      const la = lp.array as Float32Array;
+      for (let i = 0; i < la.length; i += 3) la[i + 1] = base[i + 1] + wave(base[i]);
+      lp.needsUpdate = true;
     }
-    lp.needsUpdate = true;
 
     for (const r of this.rays) {
       r.rotation.z = 0.22 + Math.sin(this.time * 0.25 + r.userData.phase) * 0.07;
       (r.material as THREE.MeshBasicMaterial).opacity = 0.6 + Math.sin(this.time * 0.6 + r.userData.phase) * 0.35;
     }
+
+    const snp = this.snow.geometry.attributes.position as THREE.BufferAttribute;
+    const sa = snp.array as Float32Array;
+    for (let i = 0; i < sa.length; i += 3) {
+      sa[i] += Math.sin(this.time * 0.3 + i) * 0.04 * dt;
+      sa[i + 1] -= 0.05 * dt;
+      if (sa[i + 1] < this.floorY) sa[i + 1] = this.surfaceY;
+    }
+    snp.needsUpdate = true;
 
     const bp = this.bubbles.geometry.attributes.position as THREE.BufferAttribute;
     const arr = bp.array as Float32Array;
