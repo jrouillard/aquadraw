@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b4f7a" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Aquadraw</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="hint"></div>
+    <div id="toast" hidden></div>
+    <div id="buttons">
+      <label class="btn btn-add btn-small" aria-label="Pick a photo from the gallery">🖼
+        <input type="file" accept="image/*" class="file-input" />
+      </label>
+      <label class="btn btn-add" aria-label="Take a photo of a fish">📷
+        <input type="file" accept="image/*" capture="environment" class="file-input" />
+      </label>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
