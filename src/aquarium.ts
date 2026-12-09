@@ -1,13 +1,18 @@
 // The 3D aquarium: Three.js scene with paper-cutout fish swimming in a tank.
 import * as THREE from 'three';
+import { buildReefs, buildSeaFloor, FarSchools } from './ocean';
 
 const TAP_DURATION = 3; // seconds a fish keeps heading to a tap
 const SEGMENTS = 20; // mesh columns along the fish body
-const WATER = new THREE.Color('#0d5f8f');
+const WATER = new THREE.Color('#1670a0');
+// ShaderMaterials write colours as-is, so they need the colour in sRGB.
+const WATER_SRGB = WATER.clone().convertLinearToSRGB();
 const CAM_Z = 10;
 const FOV = 45;
-const BACK_Z = -5; // back of the swimmable volume
-const FRONT_Z = 2; // closest a fish may come to the camera
+const CAM_PITCH = 0.19; // camera looks slightly down, so the surface seen from below looks flatter
+const BACK_Z = -1.5; // back of the swimmable volume
+const FRONT_Z = 3.5; // closest a fish may come to the camera
+const MID_Z = (BACK_Z + FRONT_Z) / 2;
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const tanHalf = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
@@ -116,7 +121,7 @@ function seaweedMaterial(color: THREE.Color, phase: number) {
       uTime: { value: 0 },
       uPhase: { value: phase },
       uColor: { value: color },
-      uFog: { value: WATER },
+      uFog: { value: WATER_SRGB },
     },
     vertexShader: /* glsl */ `
       uniform float uTime;
@@ -147,77 +152,10 @@ function seaweedMaterial(color: THREE.Color, phase: number) {
   });
 }
 
-const TANK_BACK = -6.5; // back glass, where the ocean painting hangs
-const TANK_FRONT = 2.6; // front glass, where the water line is drawn
+const TANK_FRONT = 4; // the water line is drawn at this depth (like the front of a cross-section)
+const FAR_Z = -85; // far end of the ocean
 const FOOD_SINK = 0.35; // units per second
 const FOOD_LIFE = 12; // seconds a pellet stays before dissolving
-
-/** Painted ocean backdrop: deep blue gradient, distant reef silhouettes and far fish. */
-const oceanTexture = () => canvasTexture(1024, 512, (ctx) => {
-  const W = 1024, H = 512;
-  const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#2aa6d8');
-  g.addColorStop(0.45, '#13729f');
-  g.addColorStop(1, '#0a3f63');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
-  // Glow from the surface.
-  const glow = ctx.createRadialGradient(W * 0.5, -60, 10, W * 0.5, -60, H * 0.9);
-  glow.addColorStop(0, 'rgba(200,245,255,0.45)');
-  glow.addColorStop(1, 'rgba(200,245,255,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, W, H);
-  // Far fish silhouettes.
-  ctx.fillStyle = 'rgba(10,60,95,0.35)';
-  for (let i = 0; i < 26; i++) {
-    const x = rand(0, W), y = rand(H * 0.15, H * 0.6), s = rand(5, 11), dir = Math.random() < 0.5 ? 1 : -1;
-    ctx.beginPath();
-    ctx.ellipse(x, y, s * 1.6, s * 0.7, 0, 0, Math.PI * 2);
-    ctx.moveTo(x - dir * s * 1.4, y);
-    ctx.lineTo(x - dir * s * 2.6, y - s * 0.8);
-    ctx.lineTo(x - dir * s * 2.6, y + s * 0.8);
-    ctx.fill();
-  }
-  // Reef layers, far (pale) to near (dark).
-  const layers = [
-    { base: 0.62, amp: 60, color: 'rgba(16,92,130,0.85)' },
-    { base: 0.72, amp: 70, color: 'rgba(12,74,108,0.95)' },
-    { base: 0.82, amp: 55, color: '#0b4566' },
-  ];
-  for (const L of layers) {
-    ctx.fillStyle = L.color;
-    ctx.beginPath();
-    ctx.moveTo(0, H);
-    const f1 = rand(0.004, 0.009), f2 = rand(0.015, 0.03), p = rand(0, 6);
-    for (let x = 0; x <= W; x += 8) {
-      const y = H * L.base - Math.abs(Math.sin(x * f1 + p)) * L.amp - Math.sin(x * f2 + p * 2) * L.amp * 0.25;
-      ctx.lineTo(x, y);
-    }
-    ctx.lineTo(W, H);
-    ctx.fill();
-    // Coral branches and kelp on top of each layer.
-    ctx.strokeStyle = L.color;
-    ctx.lineCap = 'round';
-    for (let i = 0; i < 9; i++) {
-      const x = rand(0, W), y = H * L.base - rand(10, L.amp * 0.8);
-      if (Math.random() < 0.5) {
-        ctx.lineWidth = rand(3, 6);
-        for (let b = 0; b < 4; b++) {
-          ctx.beginPath();
-          ctx.moveTo(x, y);
-          ctx.quadraticCurveTo(x + rand(-25, 25), y - rand(20, 40), x + rand(-40, 40), y - rand(35, 70));
-          ctx.stroke();
-        }
-      } else {
-        ctx.lineWidth = rand(4, 7);
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        for (let k = 1; k < 8; k++) ctx.lineTo(x + Math.sin(k + x) * 8, y - k * rand(12, 18));
-        ctx.stroke();
-      }
-    }
-  }
-});
 
 /** Sky seen above the water line. */
 const skyTexture = () => canvasTexture(512, 256, (ctx) => {
@@ -242,25 +180,31 @@ const surfaceMaterial = () => new THREE.ShaderMaterial({
   side: THREE.DoubleSide,
   transparent: true,
   depthWrite: false,
-  uniforms: { uTime: { value: 0 } },
+  uniforms: { uTime: { value: 0 }, uFog: { value: WATER_SRGB } },
   vertexShader: /* glsl */ `
     uniform float uTime;
     varying vec2 vP;
+    varying float vDepth;
     void main() {
       vec3 p = position;
       vP = (modelMatrix * vec4(p, 1.0)).xz;
       p.z += sin(vP.x * 1.7 + uTime * 1.6) * 0.05 + sin(vP.y * 2.3 + uTime * 1.2) * 0.04;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      vec4 mv = modelViewMatrix * vec4(p, 1.0);
+      vDepth = -mv.z;
+      gl_Position = projectionMatrix * mv;
     }`,
   fragmentShader: /* glsl */ `
     uniform float uTime;
+    uniform vec3 uFog;
     varying vec2 vP;
+    varying float vDepth;
     void main() {
       vec2 p = vP * 2.0;
       float r = sin(p.x * 1.3 + sin(p.y * 1.7 + uTime) + uTime * 0.7) * sin(p.y * 1.1 + sin(p.x * 1.4 - uTime * 0.8));
       float shine = smoothstep(0.55, 1.0, r);
       vec3 c = mix(vec3(0.35, 0.75, 0.9), vec3(0.85, 0.98, 1.0), shine);
-      gl_FragColor = vec4(c, 0.78);
+      float fog = 1.0 - exp(-pow(vDepth * 0.04, 2.0));
+      gl_FragColor = vec4(mix(c, uFog, fog), mix(0.8, 1.0, fog));
     }`,
 });
 
@@ -273,8 +217,11 @@ interface Food {
 
 class Fish {
   group = new THREE.Group();
-  private mesh: THREE.Mesh;
-  private shadow: THREE.Mesh;
+  mesh: THREE.Mesh;
+  shadow: THREE.Mesh;
+  dragged = false;
+  dragTarget = new THREE.Vector3();
+  removing = 0;
   private base: Float32Array;
   len: number;
   pos: THREE.Vector3;
@@ -330,6 +277,32 @@ class Fish {
   }
 
   update(dt: number) {
+    // Pulled out of the water: fly up, spin and shrink away.
+    if (this.removing > 0) {
+      this.removing += dt;
+      const t = this.removing;
+      this.pos.y += dt * (2 + t * 8);
+      this.group.position.copy(this.pos);
+      this.group.rotation.z += dt * 10;
+      this.group.scale.setScalar(Math.max(0.01, 1 - t * 1.5));
+      this.shadow.visible = false;
+      if (t > 0.65) this.aq.removeFish(this);
+      return;
+    }
+    if (this.dragged) {
+      // Follow the finger, flapping hard.
+      const before = this.pos.clone();
+      this.pos.lerp(this.dragTarget, Math.min(1, dt * 14));
+      if (dt > 0) this.vel.copy(this.pos).sub(before).divideScalar(dt).clampLength(0, 4);
+      this.chaseTimer = 0;
+      this.wanderTimer = 0;
+    } else {
+      this.think(dt);
+    }
+    this.animate(dt);
+  }
+
+  private think(dt: number) {
     const chasing = this.chaseTimer > 0;
     if (chasing) this.chaseTimer -= dt;
 
@@ -373,6 +346,9 @@ class Fish {
       this.gulp = 1;
     }
 
+  }
+
+  private animate(dt: number) {
     // Keep mostly a side view: pick the side from vx, and only angle up to ~45° towards the
     // camera, so a paper fish never stays edge-on. Changing side makes a full 3D turn.
     const horiz = Math.hypot(this.vel.x, this.vel.z);
@@ -385,7 +361,7 @@ class Fish {
       d = Math.atan2(Math.sin(d), Math.cos(d));
       this.yaw += d * Math.min(1, dt * 3);
     }
-    const sp = this.vel.length();
+    const sp = this.dragged ? 3 : this.vel.length();
     this.group.position.copy(this.pos);
     this.group.position.y += Math.sin(this.phase * 0.2) * 0.04;
     this.group.rotation.set(0, this.yaw, Math.atan2(this.vel.y, horiz + 0.2) * 0.6, 'YXZ');
@@ -429,7 +405,11 @@ export class Aquarium {
   private last = performance.now();
   private shaderMats: THREE.ShaderMaterial[] = [];
   private rays: THREE.Mesh[] = [];
+  private drag: { fish: Fish; id: number; x0: number; y0: number; moved: boolean; z: number } | null = null;
+  /** Called when a fish is removed. */
+  onCountChange: () => void = () => {};
   private waterLine!: THREE.Mesh;
+  private schools!: FarSchools;
   private waterLineBase!: Float32Array;
   private bubbles!: THREE.Points;
   private bubbleSpeed: number[] = [];
@@ -448,8 +428,8 @@ export class Aquarium {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     parent.appendChild(this.renderer.domElement);
 
-    this.scene.background = new THREE.Color('#bfe6fa');
-    this.scene.fog = new THREE.FogExp2(WATER, 0.035);
+    this.scene.background = WATER.clone();
+    this.scene.fog = new THREE.FogExp2(WATER, 0.04);
     this.scene.add(new THREE.HemisphereLight('#bfe9ff', '#5a4a2a', 1.6));
     const sun = new THREE.DirectionalLight('#ffffff', 1.6);
     sun.position.set(2, 10, 4);
@@ -461,7 +441,10 @@ export class Aquarium {
     window.addEventListener('resize', () => this.onResize());
 
     const el = this.renderer.domElement;
-    el.addEventListener('pointerdown', (e) => this.tap(e.clientX, e.clientY));
+    el.addEventListener('pointerdown', (e) => this.onDown(e));
+    el.addEventListener('pointermove', (e) => this.onDragMove(e));
+    el.addEventListener('pointerup', (e) => this.onUp(e));
+    el.addEventListener('pointercancel', (e) => this.onUp(e));
     el.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'mouse') this.pointer.set(e.clientX / window.innerWidth - 0.5, e.clientY / window.innerHeight - 0.5);
     });
@@ -482,9 +465,10 @@ export class Aquarium {
     this.halfH = CAM_Z * tanHalf;
     this.halfW = this.halfH * this.camera.aspect;
     this.floorY = -this.halfH * 0.82;
-    // Water line about 12% from the top of the screen, measured at the front glass.
-    this.surfaceY = this.camBase.y + (CAM_Z - TANK_FRONT) * tanHalf * 0.72;
-    this.fishSize = Math.min(this.halfW * 0.95, this.halfH * 0.55);
+    // Water line about 6% from the top of the screen, measured at the front glass.
+    const elev = Math.atan(0.88 * tanHalf) - CAM_PITCH;
+    this.surfaceY = this.camBase.y + (CAM_Z - TANK_FRONT) * Math.tan(elev);
+    this.fishSize = Math.min(this.halfW * 0.64, this.halfH * 0.38);
     this.buildDecor();
   }
 
@@ -492,69 +476,57 @@ export class Aquarium {
     this.decor.clear();
     this.shaderMats = [];
     this.rays = [];
-    const wideW = this.halfW * 4 + 14;
-    const depth = TANK_FRONT + 4 - TANK_BACK;
-    const midZ = (TANK_FRONT + 4 + TANK_BACK) / 2;
+    const wideW = 160;
 
-    // Sand floor + caustics, from the ocean painting to just past the front glass.
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(wideW, depth), new THREE.MeshLambertMaterial({ map: sandTexture() }));
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.set(0, this.floorY, midZ);
-    this.decor.add(floor);
-    const caustics = new THREE.Mesh(new THREE.PlaneGeometry(wideW, depth), causticMaterial());
+    // Open sea floor: flat sand where the fish swim, dunes fading into the distance.
+    this.decor.add(buildSeaFloor(this.floorY, sandTexture()));
+    const caustics = new THREE.Mesh(new THREE.PlaneGeometry(40, 16), causticMaterial());
     caustics.rotation.x = -Math.PI / 2;
-    caustics.position.set(0, this.floorY + 0.01, midZ);
+    caustics.position.set(0, this.floorY + 0.01, -1);
     this.shaderMats.push(caustics.material as THREE.ShaderMaterial);
     this.decor.add(caustics);
 
-    // Ocean painting on the back glass, from the floor up to the surface.
-    const oceanH = this.surfaceY - this.floorY + 0.3;
-    const ocean = new THREE.Mesh(
-      new THREE.PlaneGeometry(wideW, oceanH),
-      new THREE.MeshBasicMaterial({ map: oceanTexture(), fog: false }),
-    );
-    ocean.position.set(0, this.floorY + oceanH / 2 - 0.15, TANK_BACK);
-    this.decor.add(ocean);
+    // 3D coral reefs.
+    this.decor.add(buildReefs(this.floorY, (z) => this.boundsAt(z).hw));
 
-    // Sky above the water.
+    // Sky above the water, very far away.
     const sky = new THREE.Mesh(
-      new THREE.PlaneGeometry(wideW * 3, this.halfH * 4),
+      new THREE.PlaneGeometry(600, 200),
       new THREE.MeshBasicMaterial({ map: skyTexture(), fog: false }),
     );
-    sky.position.set(0, this.surfaceY + this.halfH * 2 - 0.1, TANK_BACK - 0.2);
+    sky.position.set(0, this.surfaceY + 100 + 1, FAR_Z - 5);
     this.decor.add(sky);
 
-    // Underside of the water surface, inside the tank.
-    const surface = new THREE.Mesh(new THREE.PlaneGeometry(wideW, TANK_FRONT - TANK_BACK, 40, 20), surfaceMaterial());
+    // Underside of the water surface, all the way to the horizon.
+    const surface = new THREE.Mesh(new THREE.PlaneGeometry(wideW, TANK_FRONT - FAR_Z, 40, 40), surfaceMaterial());
     surface.rotation.x = -Math.PI / 2;
-    surface.position.set(0, this.surfaceY, (TANK_FRONT + TANK_BACK) / 2);
+    surface.position.set(0, this.surfaceY, (TANK_FRONT + FAR_Z) / 2);
     surface.renderOrder = 2;
     this.shaderMats.push(surface.material as THREE.ShaderMaterial);
     this.decor.add(surface);
 
-    // The water line on the front glass: a wavy bright band, animated in update().
-    const lineGeo = new THREE.PlaneGeometry(wideW, 0.09, 160, 1);
+    // The water line: a wavy bright band, animated in update().
+    const lineGeo = new THREE.PlaneGeometry(60, 0.09, 200, 1);
     this.waterLineBase = new Float32Array(lineGeo.attributes.position.array);
     this.waterLine = new THREE.Mesh(lineGeo, new THREE.MeshBasicMaterial({ color: '#f2fcff', fog: false, transparent: true, opacity: 0.95 }));
     this.waterLine.position.set(0, this.surfaceY, TANK_FRONT);
     this.waterLine.renderOrder = 3;
     this.decor.add(this.waterLine);
-    // Thin tinted strip just under the line (light passing through the meniscus).
     const band = new THREE.Mesh(
-      new THREE.PlaneGeometry(wideW, 0.25),
+      new THREE.PlaneGeometry(60, 0.25),
       new THREE.MeshBasicMaterial({ color: '#7fd8f5', fog: false, transparent: true, opacity: 0.35, depthWrite: false }),
     );
     band.position.set(0, this.surfaceY - 0.15, TANK_FRONT - 0.01);
     this.decor.add(band);
 
-    // Rocks.
+    // Rocks near the fish.
     const rockMat = new THREE.MeshStandardMaterial({ color: '#8a7f73', flatShading: true, roughness: 1 });
     const nRocks = Math.round(4 + this.halfW);
     for (let i = 0; i < nRocks; i++) {
       const r = new THREE.Mesh(new THREE.IcosahedronGeometry(rand(0.25, 0.7), 0), rockMat);
       r.scale.y = rand(0.5, 0.9);
       r.rotation.set(rand(0, 3), rand(0, 3), rand(0, 3));
-      r.position.set(rand(-this.halfW * 1.1, this.halfW * 1.1), this.floorY + 0.1, rand(BACK_Z, 0.5));
+      r.position.set(rand(-this.halfW * 1.1, this.halfW * 1.1), this.floorY + 0.1, rand(BACK_Z, FRONT_Z + 0.5));
       this.decor.add(r);
     }
 
@@ -568,7 +540,7 @@ export class Aquarium {
       const mat = seaweedMaterial(new THREE.Color(greens[i % greens.length]), rand(0, 6));
       this.shaderMats.push(mat);
       const m = new THREE.Mesh(geo, mat);
-      m.position.set(rand(-this.halfW * 1.2, this.halfW * 1.2), this.floorY, rand(TANK_BACK + 0.5, 0.8));
+      m.position.set(rand(-this.halfW * 1.2, this.halfW * 1.2), this.floorY, rand(BACK_Z - 1.5, FRONT_Z + 0.5));
       m.rotation.y = rand(0, Math.PI);
       this.decor.add(m);
     }
@@ -576,17 +548,24 @@ export class Aquarium {
     // Light rays coming down from the surface.
     const rt = rayTexture();
     const rayLen = this.surfaceY - this.floorY;
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 6; i++) {
       const ray = new THREE.Mesh(
         new THREE.PlaneGeometry(rand(1.2, 2.2), rayLen),
         new THREE.MeshBasicMaterial({ map: rt, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide }),
       );
       ray.geometry.translate(0, -rayLen / 2, 0);
-      ray.position.set(-this.halfW + (i + 0.5) * (this.halfW * 2 / 5) + rand(-0.5, 0.5), this.surfaceY - 0.05, rand(TANK_BACK + 0.5, 0));
+      ray.position.set(-this.halfW * 1.3 + (i + 0.5) * (this.halfW * 2.6 / 6) + rand(-0.5, 0.5), this.surfaceY - 0.05, rand(BACK_Z - 3, MID_Z));
       ray.userData.phase = rand(0, 6);
       this.rays.push(ray);
       this.decor.add(ray);
     }
+
+    // Schools of small fish in the distance.
+    this.schools = new FarSchools((z) => {
+      const { hw, top } = this.boundsAt(z);
+      return { hw, floor: this.floorY + 1.5, top: Math.min(top, this.surfaceY) };
+    });
+    this.decor.add(this.schools.mesh);
   }
 
   private buildBubbles() {
@@ -653,12 +632,75 @@ export class Aquarium {
     return (1 - p.y) / 2 * window.innerHeight;
   }
 
+  private toNdc(clientX: number, clientY: number) {
+    return new THREE.Vector2((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
+  }
+
+  /** Pressing on a fish grabs it; pressing anywhere else is a tap. */
+  private onDown(e: PointerEvent) {
+    if (this.drag) return;
+    this.raycaster.setFromCamera(this.toNdc(e.clientX, e.clientY), this.camera);
+    const live = this.fish.filter((f) => f.removing === 0);
+    const hit = this.raycaster.intersectObjects(live.map((f) => f.mesh), false)[0];
+    const fish = hit && live.find((f) => f.mesh === hit.object);
+    if (!fish) {
+      this.tap(e.clientX, e.clientY);
+      return;
+    }
+    this.renderer.domElement.setPointerCapture(e.pointerId);
+    fish.dragged = true;
+    fish.dragTarget.copy(fish.pos);
+    this.drag = { fish, id: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false, z: fish.pos.z };
+  }
+
+  private onDragMove(e: PointerEvent) {
+    const d = this.drag;
+    if (!d || e.pointerId !== d.id) return;
+    if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) > 10) d.moved = true;
+    this.raycaster.setFromCamera(this.toNdc(e.clientX, e.clientY), this.camera);
+    const p = new THREE.Vector3();
+    if (!this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -d.z), p)) return;
+    const { hw } = this.boundsAt(d.z);
+    p.x = THREE.MathUtils.clamp(p.x, -hw, hw);
+    p.y = THREE.MathUtils.clamp(p.y, this.floorY + 0.3, this.surfaceY + 3);
+    d.fish.dragTarget.copy(p);
+  }
+
+  private onUp(e: PointerEvent) {
+    const d = this.drag;
+    if (!d || e.pointerId !== d.id) return;
+    this.drag = null;
+    d.fish.dragged = false;
+    if (!d.moved) {
+      // A simple press on a fish behaves like a tap there.
+      this.tap(e.clientX, e.clientY);
+    } else if (e.type === 'pointerup' && e.clientY < this.waterLineScreenY()) {
+      // Dropped above the water line: the fish leaves.
+      d.fish.removing = 0.001;
+      this.ripple(new THREE.Vector3(d.fish.pos.x, this.surfaceY - 0.02, d.fish.pos.z), true);
+    }
+  }
+
+  removeFish(f: Fish) {
+    const i = this.fish.indexOf(f);
+    if (i < 0) return;
+    this.fish.splice(i, 1);
+    this.scene.remove(f.group, f.shadow);
+    f.mesh.geometry.dispose();
+    const mat = f.mesh.material as THREE.MeshBasicMaterial;
+    mat.map?.dispose();
+    mat.dispose();
+    f.shadow.geometry.dispose();
+    (f.shadow.material as THREE.Material).dispose();
+    this.onCountChange();
+  }
+
   private tap(clientX: number, clientY: number) {
     const ndc = new THREE.Vector2((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
     // Aim at a vertical plane in the middle of the tank (z = -1).
     const hit = new THREE.Vector3();
-    if (!this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), 1), hit)) return;
+    if (!this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -MID_Z), hit)) return;
 
     // Tapping on (or above) the water line drops food.
     if (clientY < this.waterLineScreenY() + 36) {
@@ -675,18 +717,18 @@ export class Aquarium {
   }
 
   private dropFood(x: number) {
-    const { hw } = this.boundsAt(-1);
+    const { hw } = this.boundsAt(MID_Z);
     x = THREE.MathUtils.clamp(x, -hw + 0.3, hw - 0.3);
     const n = 5;
     for (let i = 0; i < n; i++) {
-      const pos = new THREE.Vector3(x + rand(-0.35, 0.35), this.surfaceY - 0.05, rand(-1.6, 0.6));
+      const pos = new THREE.Vector3(x + rand(-0.35, 0.35), this.surfaceY - 0.05, MID_Z + rand(-1.2, 1.2));
       const mesh = new THREE.Mesh(this.foodGeo, this.foodMats[i % this.foodMats.length]);
       mesh.position.copy(pos);
       mesh.scale.setScalar(rand(0.8, 1.3));
       this.scene.add(mesh);
       this.food.push({ mesh, pos, age: rand(-0.4, 0), eaten: false });
     }
-    this.ripple(new THREE.Vector3(x, this.surfaceY - 0.02, -0.5), true);
+    this.ripple(new THREE.Vector3(x, this.surfaceY - 0.02, MID_Z), true);
   }
 
   eat(f: Food) {
@@ -728,6 +770,7 @@ export class Aquarium {
     }
 
     for (const f of this.fish) f.update(dt);
+    this.schools.update(this.time, dt);
     for (const m of this.shaderMats) m.uniforms.uTime.value = this.time;
 
     // Water line waves.
@@ -776,7 +819,7 @@ export class Aquarium {
       this.camBase.y + Math.sin(this.time * 0.11) * 0.2 - this.pointer.y * 0.6,
       this.camBase.z,
     );
-    this.camera.lookAt(0, this.camBase.y, -1);
+    this.camera.lookAt(0, this.camBase.y - (CAM_Z + 1) * Math.tan(CAM_PITCH), -1);
 
     this.renderer.render(this.scene, this.camera);
   }

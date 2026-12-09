@@ -19,8 +19,10 @@ opens the camera directly on phones.
   seals small gaps in the outline, then floods the paper from the edges of the box.
   Whatever the flood can't reach is the fish, so outline-only drawings work too.
 - `src/capture.ts`: photo screen with the adjustable box, preview and the ⇄ flip button.
-- `src/aquarium.ts`: Three.js 3D tank (sand with animated caustics, rocks, swaying
-  seaweed, light rays, bubbles, fog for depth). Each fish is a paper-cutout plane whose
+- `src/aquarium.ts`: Three.js 3D scene (sand with animated caustics, rocks, swaying
+  seaweed, light rays, bubbles, water surface and water line, fog for depth). Tap the
+  water line to drop food; drag a fish above the water line to remove it.
+- `src/ocean.ts`: open sea floor with dunes, 3D coral reefs, and distant schools of fish. Each fish is a paper-cutout plane whose
   tail bends sideways as it swims, and it turns in 3D. Tapping casts a ray into the
   tank and the fish swim to that spot for 3 seconds.
 

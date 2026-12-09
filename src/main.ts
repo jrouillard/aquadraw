@@ -33,6 +33,7 @@ function refreshHint() {
   hint.hidden = aq.count > 0;
 }
 refreshHint();
+aq.onCountChange = refreshHint;
 
 // The buttons are <label>s for real <input type=file> elements in the page: this is the
 // most reliable way to open the camera / gallery on iOS Safari and Android Chrome.
@@ -51,7 +52,7 @@ for (const input of document.querySelectorAll<HTMLInputElement>('input[type=file
       if (fish) {
         aq.addFish(fish.canvas);
         if (aq.count === 1) {
-          hint.textContent = 'Tap the water line at the top to feed your fish!';
+          hint.textContent = 'Tap the water line to feed your fish. Drag a fish out of the water to let it go.';
           hint.hidden = false;
           setTimeout(refreshHint, 6000);
           feedHint = true;
