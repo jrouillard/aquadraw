@@ -250,13 +250,15 @@ interface Food {
   eaten: boolean;
 }
 
-class Fish {
+export class Fish {
   group = new THREE.Group();
   mesh: THREE.Mesh;
   shadow: THREE.Mesh;
   dragged = false;
   dragTarget = new THREE.Vector3();
   removing = 0;
+  /** Its id in the saved drawings, once saved. */
+  saved: Promise<number | null> | null = null;
   private base: Float32Array;
   len: number;
   pos: THREE.Vector3;
@@ -443,6 +445,8 @@ export class Aquarium {
   private drag: { fish: Fish; id: number; x0: number; y0: number; moved: boolean; z: number } | null = null;
   /** Called when a fish is removed. */
   onCountChange: () => void = () => {};
+  /** Called when a fish leaves for good (dragged out of the water). */
+  onRemoved: (f: Fish) => void = () => {};
   private waterLine!: THREE.Mesh;
   private schools!: FarSchools;
   private snow!: THREE.Points;
@@ -758,6 +762,7 @@ export class Aquarium {
     mat.dispose();
     f.shadow.geometry.dispose();
     (f.shadow.material as THREE.Material).dispose();
+    this.onRemoved(f);
     this.onCountChange();
   }
 

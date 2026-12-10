@@ -99,7 +99,7 @@ function makeRoads(C: number, R: number): Set<string> {
 
 // ---------- Entities ----------
 
-abstract class Entity {
+export abstract class Entity {
   group = new THREE.Group();
   body = new THREE.Group(); // leans towards the camera, holds the cut-out
   mesh: THREE.Mesh;
@@ -109,6 +109,8 @@ abstract class Entity {
   shownFacing = 1;
   private lastPlace = performance.now();
   dragged = false;
+  /** Its id in the saved drawings, once saved. */
+  saved: Promise<number | null> | null = null;
   width: number;
   height: number;
   abstract kind: Kind;
@@ -431,6 +433,12 @@ export class City {
   cars: Car[] = [];
   /** Called when an item is added or removed. */
   onCountChange: () => void = () => {};
+  /** Called when a drawing is put on the map (not when it is restored). */
+  onPlaced: (e: Entity, canvas: HTMLCanvasElement) => void = () => {};
+  /** Called when a house is moved to another tile. */
+  onMoved: (e: Entity) => void = () => {};
+  /** Called when something is thrown in the bin. */
+  onRemoved: (e: Entity) => void = () => {};
   /** Called when the pond is tapped (it leads to the ocean). */
   onWater: () => void = () => {};
   /** Called with a message for the child ("Tap where to put it!"). */
@@ -596,7 +604,7 @@ export class City {
   }
 
   private buildMap() {
-    this.road = makeRoads(this.C, this.R);
+    if (!this.road.size) this.road = makeRoads(this.C, this.R);
     const asphalt = new THREE.MeshLambertMaterial({ color: '#5b5f66' });
     const curb = new THREE.MeshLambertMaterial({ color: '#c9c3b5' });
     const dash = new THREE.MeshBasicMaterial({ color: '#f6f1d0' });
@@ -936,18 +944,33 @@ export class City {
     this.onHint(`Tap the map to put your ${what}!`);
   }
 
-  private placeAt(p: THREE.Vector3, canvas: HTMLCanvasElement, kind: Kind) {
+  /** Use a saved map (size and road) instead of a new random one. Call before init. */
+  useMap(C: number, R: number, road: string[]) {
+    this.C = C;
+    this.R = R;
+    this.road = new Set(road);
+  }
+
+  /** Put back a saved drawing, without the fuss of a new one. */
+  restore(canvas: HTMLCanvasElement, kind: Kind, x: number, z: number) {
+    return this.placeAt(new THREE.Vector3(x, 0, z), canvas, kind, true);
+  }
+
+  private placeAt(p: THREE.Vector3, canvas: HTMLCanvasElement, kind: Kind, restoring = false): Entity | null {
     let e: Entity | null = null;
     if (kind === 'house') {
       const t = this.nearestTile(p, (t) => !this.isRoad(t) && !this.houseAt(t));
-      if (!t) return this.onHint('No room left for a house!');
+      if (!t) {
+        if (!restoring) this.onHint('No room left for a house!');
+        return null;
+      }
       this.clearTree(t);
       const h = new House(this, canvas, t);
       this.houses.push(h);
       e = h;
     } else if (kind === 'car') {
       const t = this.nearestTile(p, (t) => this.isRoad(t));
-      if (!t) return;
+      if (!t) return null;
       const c = new Car(this, canvas, t);
       this.cars.push(c);
       e = c;
@@ -958,9 +981,13 @@ export class City {
     }
     this.scene.add(e.group);
     e.update(0, this.time);
-    this.ripple(e.pos);
-    this.onHint('');
+    if (!restoring) {
+      this.ripple(e.pos);
+      this.onHint('');
+      this.onPlaced(e, canvas);
+    }
     this.onCountChange();
+    return e;
   }
 
   private clearTree(t: Tile) {
@@ -1109,7 +1136,7 @@ export class City {
     // Snap back to somewhere sensible.
     if (ent instanceof House) {
       const t = this.nearestTile(ent.pos, (t) => !this.isRoad(t) && (!this.houseAt(t) || this.houseAt(t) === ent));
-      if (t) { ent.tile = t; ent.pos.copy(this.tileCenter(t)); this.clearTree(t); }
+      if (t) { ent.tile = t; ent.pos.copy(this.tileCenter(t)); this.clearTree(t); this.onMoved(ent); }
     } else if (ent instanceof Car) {
       const t = this.nearestTile(ent.pos, (t) => this.isRoad(t));
       if (t) ent.resetOn(t);
@@ -1130,6 +1157,7 @@ export class City {
     this.cars = this.cars.filter((x) => x !== ent);
     this.scene.remove(ent.group);
     ent.dispose();
+    this.onRemoved(ent);
     this.onCountChange();
   }
 

@@ -1,5 +1,6 @@
 import './style.css';
 import { captureFish, type Kind } from './capture';
+import { deleteItem, getMeta, listItems, loadCanvas, moveItem, saveItem, setMeta, type Scene, type SavedItem } from './store';
 
 // Show any error on screen: phones have no console, so this is how problems get reported.
 const toast = document.getElementById('toast')!;
@@ -46,18 +47,52 @@ function refreshHint() {
   if (mode) setHint(mode.count() === 0 ? mode.emptyHint : '');
 }
 
+// ----- Saving -----
+// Drawings are saved on the device, so they come back after switching scenes or reloading.
+// If saving fails (private browsing, full storage), the app keeps working without it.
+const pending = new Set<Promise<unknown>>();
+function track<T>(p: Promise<T>): Promise<T | null> {
+  const q = p.catch((err) => {
+    console.warn('Saving failed', err);
+    return null;
+  });
+  pending.add(q);
+  q.finally(() => pending.delete(q));
+  return q;
+}
+function forget(saved: Promise<number | null> | null) {
+  saved?.then((id) => {
+    if (id != null) track(deleteItem(id));
+  });
+}
+async function savedItems(scene: Scene): Promise<SavedItem[]> {
+  return (await track(listItems(scene))) ?? [];
+}
+/** Go to the other scene once everything is saved. */
+async function goTo(hash: string) {
+  await Promise.allSettled([...pending]);
+  location.hash = hash;
+  location.reload();
+}
+
 async function startOcean(): Promise<Mode> {
   const { Aquarium } = await import('./aquarium');
   const aq = new Aquarium();
   if (import.meta.env.DEV || location.search.includes('debug')) (window as unknown as { aq: unknown }).aq = aq;
   await aq.init(app);
   aq.onCountChange = refreshHint;
+  aq.onRemoved = (f) => forget(f.saved);
+  for (const item of await savedItems('ocean')) {
+    const f = aq.addFish(await loadCanvas(item.png));
+    f.saved = Promise.resolve(item.id!);
+  }
   return {
     kinds: ['fish'],
     emptyHint: 'Draw a fish on paper, then tap 📷 to take a photo!',
     count: () => aq.count,
     add: (canvas) => {
-      aq.addFish(canvas);
+      const f = aq.addFish(canvas);
+      f.saved = track(saveItem('ocean', 'fish', canvas));
       if (aq.count === 1) setHint('Tap the water line to feed your fish. Drag a fish out of the water to let it go.', 6000);
       else refreshHint();
     },
@@ -67,17 +102,31 @@ async function startOcean(): Promise<Mode> {
 async function startCity(): Promise<Mode> {
   const { City } = await import('./city');
   const city = new City();
+  const map = await track(getMeta<{ C: number; R: number; road: string[] }>('cityMap'));
+  if (map) city.useMap(map.C, map.R, map.road);
   if (import.meta.env.DEV || location.search.includes('debug')) (window as unknown as { city: unknown }).city = city;
   await city.init(app);
+  if (!map) track(setMeta('cityMap', { C: city.C, R: city.R, road: [...city.road] }));
+  for (const item of await savedItems('city')) {
+    const e = city.restore(await loadCanvas(item.png), item.kind, item.x, item.z);
+    if (e) e.saved = Promise.resolve(item.id!);
+    else track(deleteItem(item.id!));
+  }
+  city.onPlaced = (e, canvas) => {
+    e.saved = track(saveItem('city', e.kind, canvas, e.pos.x, e.pos.z));
+  };
+  city.onMoved = (e) => {
+    e.saved?.then((id) => {
+      if (id != null) track(moveItem(id, e.pos.x, e.pos.z));
+    });
+  };
+  city.onRemoved = (e) => forget(e.saved);
   city.onCountChange = () => {
     refreshHint();
     if (city.count === 1) setHint('Drag things to move them, or to 🗑 to remove them. Tap the grass to call people over.', 6000);
   };
   city.onHint = (text) => (text ? setHint(text) : refreshHint());
-  city.onWater = () => {
-    location.hash = 'ocean';
-    location.reload();
-  };
+  city.onWater = () => goTo('ocean');
   return {
     kinds: ['person', 'house', 'car'],
     emptyHint: 'Draw people, houses and cars on paper, then tap 📷! Tap the pond to visit the ocean 🐠',
@@ -95,10 +144,7 @@ async function start(which: string) {
 
 // The town is the home screen. Tapping its pond goes to the ocean (#ocean, so a reload
 // stays there), and 🏠 in the ocean comes back to the town.
-home.addEventListener('click', () => {
-  location.hash = '';
-  location.reload();
-});
+home.addEventListener('click', () => goTo(''));
 start(location.hash.slice(1));
 
 // The buttons are <label>s for real <input type=file> elements in the page: this is the
