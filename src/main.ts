@@ -1,6 +1,5 @@
 import './style.css';
-import { Aquarium } from './aquarium';
-import { captureFish } from './capture';
+import { captureFish, type Kind } from './capture';
 
 // Show any error on screen: phones have no console, so this is how problems get reported.
 const toast = document.getElementById('toast')!;
@@ -21,19 +20,90 @@ if (sessionStorage.getItem('aquadraw-picking')) {
   showToast('The phone reloaded the page while the camera was open. Take the photo with the camera app first, then use 🖼 to pick it.', 15000);
 }
 
-const aq = new Aquarium();
-if (import.meta.env.DEV || location.search.includes('debug')) (window as unknown as { aq: Aquarium }).aq = aq;
-await aq.init(document.getElementById('app')!);
-
+const app = document.getElementById('app')!;
 const hint = document.getElementById('hint')!;
 const buttons = document.getElementById('buttons')!;
+const menu = document.getElementById('menu')!;
+const home = document.getElementById('home')!;
 
-function refreshHint() {
-  hint.textContent = aq.count === 0 ? 'Draw a fish on paper, then tap 📷 to take a photo!' : '';
-  hint.hidden = aq.count > 0;
+/** What each mode needs from the shared UI. */
+interface Mode {
+  kinds: Kind[];
+  emptyHint: string;
+  count(): number;
+  add(canvas: HTMLCanvasElement, kind: Kind): void;
 }
-refreshHint();
-aq.onCountChange = refreshHint;
+
+let mode: Mode | null = null;
+let hintTimer = 0;
+
+function setHint(text: string, ms = 0) {
+  clearTimeout(hintTimer);
+  hint.textContent = text;
+  hint.hidden = !text;
+  if (ms) hintTimer = window.setTimeout(refreshHint, ms);
+}
+function refreshHint() {
+  if (mode) setHint(mode.count() === 0 ? mode.emptyHint : '');
+}
+
+async function startOcean(): Promise<Mode> {
+  const { Aquarium } = await import('./aquarium');
+  const aq = new Aquarium();
+  if (import.meta.env.DEV || location.search.includes('debug')) (window as unknown as { aq: unknown }).aq = aq;
+  await aq.init(app);
+  aq.onCountChange = refreshHint;
+  return {
+    kinds: ['fish'],
+    emptyHint: 'Draw a fish on paper, then tap 📷 to take a photo!',
+    count: () => aq.count,
+    add: (canvas) => {
+      aq.addFish(canvas);
+      if (aq.count === 1) setHint('Tap the water line to feed your fish. Drag a fish out of the water to let it go.', 6000);
+      else refreshHint();
+    },
+  };
+}
+
+async function startCity(): Promise<Mode> {
+  const { City } = await import('./city');
+  const city = new City();
+  if (import.meta.env.DEV || location.search.includes('debug')) (window as unknown as { city: unknown }).city = city;
+  await city.init(app);
+  city.onCountChange = () => {
+    refreshHint();
+    if (city.count === 1) setHint('Drag things to move them, or to 🗑 to remove them. Tap the grass to call people over.', 6000);
+  };
+  city.onHint = (text) => (text ? setHint(text) : refreshHint());
+  return {
+    kinds: ['person', 'house', 'car'],
+    emptyHint: 'Draw people, houses and cars on paper, then tap 📷!',
+    count: () => city.count,
+    add: (canvas, kind) => city.startPlacing(canvas, kind),
+  };
+}
+
+async function start(which: string) {
+  menu.hidden = true;
+  home.hidden = false;
+  buttons.hidden = false;
+  mode = which === 'city' ? await startCity() : await startOcean();
+  refreshHint();
+}
+
+// Start menu. The choice is kept in the URL (#ocean / #city) so a reload stays in the mode.
+menu.addEventListener('click', (e) => {
+  const which = (e.target as HTMLElement).closest<HTMLElement>('[data-mode]')?.dataset.mode;
+  if (!which) return;
+  location.hash = which;
+  start(which);
+});
+home.addEventListener('click', () => {
+  location.hash = '';
+  location.reload();
+});
+const initial = location.hash.slice(1);
+if (initial === 'ocean' || initial === 'city') start(initial);
 
 // The buttons are <label>s for real <input type=file> elements in the page: this is the
 // most reliable way to open the camera / gallery on iOS Safari and Android Chrome.
@@ -44,26 +114,16 @@ for (const input of document.querySelectorAll<HTMLInputElement>('input[type=file
     sessionStorage.removeItem('aquadraw-picking');
     const file = input.files?.[0];
     input.value = ''; // allow picking the same file again
-    if (!file) return;
+    if (!file || !mode) return;
     buttons.hidden = true;
-    let feedHint = false;
     try {
-      const fish = await captureFish(file);
-      if (fish) {
-        aq.addFish(fish.canvas);
-        if (aq.count === 1) {
-          hint.textContent = 'Tap the water line to feed your fish. Drag a fish out of the water to let it go.';
-          hint.hidden = false;
-          setTimeout(refreshHint, 6000);
-          feedHint = true;
-        }
-      }
+      const got = await captureFish(file, { kinds: mode.kinds });
+      if (got) mode.add(got.canvas, got.kind);
     } catch (err) {
       console.error(err);
       showToast(`Could not read this photo: ${(err as Error)?.message ?? err}`);
     } finally {
       buttons.hidden = false;
-      if (!feedHint) refreshHint();
     }
   });
 }

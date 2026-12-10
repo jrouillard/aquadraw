@@ -28,6 +28,8 @@ export interface ExtractOptions {
   saturation?: number;
   /** Radius (px) used to bridge small gaps in the outline. */
   gapRadius?: number;
+  /** Keep thin strokes (stick figures): skip the clean-up that removes thin lines. */
+  thin?: boolean;
 }
 
 export interface ExtractResult {
@@ -209,8 +211,10 @@ export function extractFish(img: Img, opts: ExtractOptions = {}): ExtractResult 
   mask = morph(mask, w, h, gap, false);
 
   // 6. Opening removes thin strokes attached to the fish (water lines, scribbles).
-  const open = Math.max(1, Math.round(2 * scale));
-  mask = morph(morph(mask, w, h, open, false), w, h, open, true);
+  if (!opts.thin) {
+    const open = Math.max(1, Math.round(2 * scale));
+    mask = morph(morph(mask, w, h, open, false), w, h, open, true);
+  }
 
   // 7. Keep the main shape: the biggest component, preferring ones near the crop centre.
   const { labels, sizes } = components(mask, w, h);

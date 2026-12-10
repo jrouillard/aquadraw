@@ -12,11 +12,21 @@
     <div id="app"></div>
     <div id="hint"></div>
     <div id="toast" hidden></div>
-    <div id="buttons">
+    <div id="menu">
+      <h1>Aquadraw</h1>
+      <p>Draw on paper, take a photo, and watch it come alive!</p>
+      <div class="menu-cards">
+        <button class="menu-card menu-ocean" data-mode="ocean"><span>🐠</span>Ocean</button>
+        <button class="menu-card menu-city" data-mode="city"><span>🏘️</span>City</button>
+      </div>
+    </div>
+    <button id="home" class="btn" aria-label="Back to the menu" hidden>🏠</button>
+    <div id="trash" hidden>🗑</div>
+    <div id="buttons" hidden>
       <label class="btn btn-add btn-small" aria-label="Pick a photo from the gallery">🖼
         <input type="file" accept="image/*" class="file-input" />
       </label>
-      <label class="btn btn-add" aria-label="Take a photo of a fish">📷
+      <label class="btn btn-add" aria-label="Take a photo of a drawing">📷
         <input type="file" accept="image/*" capture="environment" class="file-input" />
       </label>
     </div>

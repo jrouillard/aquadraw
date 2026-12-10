@@ -1,7 +1,12 @@
 # Aquadraw
 
-Kids draw a fish on paper, take a photo, and the fish swims in a virtual aquarium.
-Tap the screen and the fish swim towards that spot for a few seconds.
+Kids draw on paper, take a photo, and the drawing comes alive. The start menu offers two modes:
+
+- **Ocean**: drawn fish swim in a 3D ocean. Tap to steer them, tap the water line to feed
+  them, drag one out of the water to let it go.
+- **City**: draw people, houses and cars, pick which one it is on the photo screen, then tap
+  the map to place it. Cars drive around a random road, people wander, walk into houses
+  and hop into stopped cars. Drag things to move them, or onto the bin to remove them.
 
 ## Run it
 
@@ -22,6 +27,7 @@ opens the camera directly on phones.
 - `src/aquarium.ts`: Three.js 3D scene (sand with animated caustics, rocks, swaying
   seaweed, light rays, bubbles, water surface and water line, fog for depth). Tap the
   water line to drop food; drag a fish above the water line to remove it.
+- `src/city.ts`: the city builder (random roads, trees, people / houses / cars and their behaviour).
 - `src/ocean.ts`: open sea floor with dunes, 3D coral reefs, and distant schools of fish. Each fish is a paper-cutout plane whose
   tail bends sideways as it swims, and it turns in 3D. Tapping casts a ray into the
   tank and the fish swim to that spot for 3 seconds.

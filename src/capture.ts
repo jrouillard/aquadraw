@@ -3,10 +3,21 @@ import { defaultCrop, extractFish, type Rect, type Img } from './extract';
 
 const WORK_SIZE = 640; // working resolution for extraction (longest side)
 
+export type Kind = 'fish' | 'person' | 'house' | 'car';
+
 export interface CapturedFish {
-  /** Fish image, normalised so the fish faces RIGHT. */
+  /** Drawing cut out of the photo, normalised so it faces RIGHT. */
   canvas: HTMLCanvasElement;
+  kind: Kind;
 }
+
+export interface CaptureOptions {
+  /** Kinds the child can choose from. One kind = no selector shown. */
+  kinds: Kind[];
+}
+
+const KIND_LABEL: Record<Kind, string> = { fish: '🐟 Fish', person: '🧍 Person', house: '🏠 House', car: '🚗 Car' };
+let lastKind: Kind | null = null;
 
 /** Decode a photo, preferring createImageBitmap and falling back to <img> (older iOS). */
 async function decodePhoto(file: File): Promise<{ src: CanvasImageSource; w: number; h: number; done: () => void }> {
@@ -60,21 +71,24 @@ function imgToCanvas(img: Img, flip: boolean): HTMLCanvasElement {
 }
 
 /** Full-screen editor. Resolves with the fish, or null if the user goes back. */
-export async function captureFish(file: File): Promise<CapturedFish | null> {
+export async function captureFish(file: File, opts: CaptureOptions = { kinds: ['fish'] }): Promise<CapturedFish | null> {
   const photo = await loadPhoto(file);
   const pdata = photo.getContext('2d')!.getImageData(0, 0, photo.width, photo.height);
   const img: Img = { data: pdata.data, width: photo.width, height: photo.height };
 
+  const single = opts.kinds.length === 1;
+  let kind: Kind = single ? opts.kinds[0] : (lastKind && opts.kinds.includes(lastKind) ? lastKind : opts.kinds[0]);
   const root = document.createElement('div');
   root.className = 'capture';
   root.innerHTML = `
-    <div class="capture-hint">Drag the box around the fish</div>
+    <div class="capture-hint">${single ? 'Drag the box around the fish' : 'Drag the box around your drawing'}</div>
     <div class="capture-photo"><canvas></canvas></div>
     <div class="capture-preview"><canvas></canvas><div class="capture-msg"></div></div>
+    ${single ? '' : `<div class="capture-kinds">${opts.kinds.map((k) => `<button class="btn kind" data-kind="${k}">${KIND_LABEL[k]}</button>`).join('')}</div>`}
     <div class="capture-bar">
       <button class="btn btn-ghost" data-act="back">✕</button>
-      <button class="btn btn-ghost" data-act="flip" title="Which way does the fish look?">⇄</button>
-      <button class="btn btn-go" data-act="ok">Swim! 🐟</button>
+      <button class="btn btn-ghost" data-act="flip" title="Which way does it look?">⇄</button>
+      <button class="btn btn-go" data-act="ok">${single ? 'Swim! 🐟' : 'Place it! 📍'}</button>
     </div>`;
   document.body.appendChild(root);
 
@@ -130,7 +144,7 @@ export async function captureFish(file: File): Promise<CapturedFish | null> {
   }
 
   function runExtract() {
-    const r = extractFish(img, { crop });
+    const r = extractFish(img, { crop, thin: kind === 'person' });
     result = r ? r.fish : null;
     touchesEdge = !!r && (
       r.bounds.x <= crop.x + 4 || r.bounds.y <= crop.y + 4 ||
@@ -151,13 +165,14 @@ export async function captureFish(file: File): Promise<CapturedFish | null> {
       return;
     }
     msg.textContent = touchesEdge
-      ? 'Part of the fish may be cut off: make the box bigger'
-      : 'Tap ⇄ if the fish looks the wrong way';
+      ? 'Part of the drawing may be cut off: make the box bigger'
+      : kind === 'house' ? '' : 'Tap ⇄ if it looks the wrong way';
     const c = imgToCanvas(result, facesLeft);
     const s = Math.min((prev.width * 0.85) / c.width, (prev.height * 0.85) / c.height);
     const w = c.width * s, h = c.height * s;
     ctx.drawImage(c, (prev.width - w) / 2, (prev.height - h) / 2, w, h);
-    // Arrow showing which way the fish will swim.
+    // Arrow showing which way the fish will swim (houses don't move).
+    if (kind === 'house') return;
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
     ctx.font = `${Math.round(22 * dpr)}px system-ui`;
     ctx.textAlign = 'right';
@@ -221,13 +236,17 @@ export async function captureFish(file: File): Promise<CapturedFish | null> {
   runExtract();
 
   return new Promise((resolve) => {
+    const showKind = () => root.querySelectorAll<HTMLButtonElement>('.kind').forEach((b) => b.classList.toggle('on', b.dataset.kind === kind));
+    showKind();
     root.addEventListener('click', (e) => {
-      const act = (e.target as HTMLElement).closest('button')?.dataset.act;
+      const btn = (e.target as HTMLElement).closest('button');
+      if (btn?.dataset.kind) { kind = btn.dataset.kind as Kind; lastKind = kind; showKind(); runExtract(); return; }
+      const act = btn?.dataset.act;
       if (act === 'flip') { facesLeft = !facesLeft; drawPreview(); return; }
       if (act !== 'back' && act !== 'ok') return;
       window.removeEventListener('resize', onResize);
       root.remove();
-      resolve(act === 'ok' && result ? { canvas: imgToCanvas(result, facesLeft) } : null);
+      resolve(act === 'ok' && result ? { canvas: imgToCanvas(result, facesLeft), kind } : null);
     });
   });
 }

@@ -1,3 +1,4 @@
+[hidden] { display: none !important; }
 * { box-sizing: border-box; }
 html, body {
   margin: 0; height: 100%; overflow: hidden; background: #0b4f7a;
@@ -54,3 +55,33 @@ html, body {
   text-shadow: 0 1px 3px rgba(0,0,0,.5); pointer-events: none;
 }
 .capture-bar { display: flex; gap: 10px; }
+
+.capture-kinds { display: flex; gap: 8px; }
+.capture-kinds .kind { flex: 1; background: rgba(255,255,255,.15); font-size: 1rem; padding: .7rem .4rem; }
+.capture-kinds .kind.on { background: #ffd34d; color: #3a2a00; }
+
+/* Start menu */
+#menu {
+  position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 22px; padding: 24px; background: linear-gradient(#7cc8f2, #2e8fc4); color: #fff; text-align: center;
+}
+#menu h1 { margin: 0; font-size: 2.6rem; text-shadow: 0 3px 8px rgba(0,0,0,.25); }
+#menu p { margin: 0; opacity: .9; font-size: 1.1rem; }
+.menu-cards { display: flex; flex-wrap: wrap; gap: 18px; justify-content: center; width: 100%; }
+.menu-card {
+  flex: 1 1 220px; max-width: 320px; border: none; border-radius: 22px; padding: 26px 18px; cursor: pointer;
+  font: inherit; font-size: 1.5rem; font-weight: 800; color: #fff; box-shadow: 0 8px 20px rgba(0,0,0,.25);
+}
+.menu-card span { display: block; font-size: 4rem; margin-bottom: 8px; }
+.menu-ocean { background: linear-gradient(#36b0e0, #0d5f8f); }
+.menu-city { background: linear-gradient(#8fd16a, #3c8a3a); }
+#home {
+  position: fixed; left: calc(14px + env(safe-area-inset-left)); top: calc(14px + env(safe-area-inset-top)); z-index: 6;
+  width: 48px; height: 48px; padding: 0; font-size: 1.4rem; background: rgba(0,0,0,.25);
+}
+#trash {
+  position: fixed; left: calc(20px + env(safe-area-inset-left)); bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 6;
+  width: 64px; height: 64px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  font-size: 2rem; background: rgba(0,0,0,.3); transition: transform .15s, background .15s; pointer-events: none;
+}
+#trash.hot { transform: scale(1.3); background: #e0483e; }
