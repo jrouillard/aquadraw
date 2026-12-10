@@ -431,6 +431,8 @@ export class City {
   cars: Car[] = [];
   /** Called when an item is added or removed. */
   onCountChange: () => void = () => {};
+  /** Called when the pond is tapped (it leads to the ocean). */
+  onWater: () => void = () => {};
   /** Called with a message for the child ("Tap where to put it!"). */
   onHint: (text: string) => void = () => {};
 
@@ -440,6 +442,8 @@ export class City {
   /** How fast the far ground falls away: stronger when the camera is low. */
   private curve = 0.011;
   private windmill: THREE.Object3D | null = null;
+  private pond = new THREE.Vector3();
+  private pondSign: THREE.Sprite | null = null;
   private pending: { canvas: HTMLCanvasElement; kind: Kind } | null = null;
   private drag: { e: Entity; id: number } | null = null;
   private raycaster = new THREE.Raycaster();
@@ -774,6 +778,7 @@ export class City {
     // Pond, out past the far edge of the map, on one side.
     const pondX = rand(0.15, 0.4) * C * (Math.random() < 0.5 ? -1 : 1);
     const pond = new THREE.Vector3(pondX, 0, back - 4);
+    this.pond.copy(pond);
     const inPond = (x: number, z: number) => ((x - pond.x) / 4.1) ** 2 + ((z - pond.z) / 2.7) ** 2 < 1;
     const millPos = new THREE.Vector3(pond.x + (pond.x < 0 ? 4.6 : -4.6), 0, pond.z - 0.5);
     const sideX = C / 2 + 0.7, frontZ = R / 2 + 0.7;
@@ -806,6 +811,20 @@ export class City {
       pad.position.set(pond.x + rand(-2, 2), 0.03, pond.z + rand(-0.9, 0.9));
       this.scene.add(pad);
     }
+
+    // A fish jumping over the pond: tap the water to go to the ocean.
+    const sign = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: canvasTexture(128, 128, (ctx) => {
+        ctx.font = '96px serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('🐠', 64, 70);
+      }),
+    }));
+    sign.scale.setScalar(1.1);
+    sign.position.set(pond.x, 1, pond.z);
+    this.scene.add(sign);
+    this.pondSign = sign;
 
     const mill = new THREE.Group();
     const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.7, 2.4, 8), flat('#f1e6d2'));
@@ -1026,6 +1045,10 @@ export class City {
     return e.clientX > r.left - pad && e.clientX < r.right + pad && e.clientY > r.top - pad && e.clientY < r.bottom + pad;
   }
 
+  private inPond(p: THREE.Vector3) {
+    return ((p.x - this.pond.x) / 3.6) ** 2 + ((p.z - this.pond.z) / 2.2) ** 2 < 1;
+  }
+
   private onDown(e: PointerEvent) {
     if (this.drag) return;
     const p = this.groundPoint(e);
@@ -1045,6 +1068,11 @@ export class City {
       if (ent instanceof Car && ent.passenger) this.dropOff(ent);
       if (ent instanceof House) for (const o of [...ent.occupants]) o.leaveHouse();
       this.trash?.removeAttribute('hidden');
+      return;
+    }
+    if (p && this.inPond(p)) {
+      this.ripple(p);
+      setTimeout(() => this.onWater(), 250);
       return;
     }
     if (p) {
@@ -1128,6 +1156,12 @@ export class City {
       if (cl.position.x > cl.userData.span) cl.position.x = -cl.userData.span;
     }
     if (this.windmill) this.windmill.rotation.z -= dt * 0.8;
+    if (this.pondSign) {
+      // Hop out of the water now and then.
+      const k = (this.time % 2.4) / 2.4;
+      this.pondSign.position.y = 0.6 + Math.sin(Math.min(1, k * 1.6) * Math.PI) * 0.9;
+      this.pondSign.material.rotation = Math.cos(Math.min(1, k * 1.6) * Math.PI) * 0.6;
+    }
 
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       const r = this.ripples[i];

@@ -1,6 +1,7 @@
 # Aquadraw
 
-Kids draw on paper, take a photo, and the drawing comes alive. The start menu offers two modes:
+Kids draw on paper, take a photo, and the drawing comes alive. The app opens on the town;
+tap its pond to go to the ocean, and 🏠 to come back.
 
 - **Ocean**: drawn fish swim in a 3D ocean. Tap to steer them, tap the water line to feed
   them, drag one out of the water to let it go.

@@ -23,7 +23,6 @@ if (sessionStorage.getItem('aquadraw-picking')) {
 const app = document.getElementById('app')!;
 const hint = document.getElementById('hint')!;
 const buttons = document.getElementById('buttons')!;
-const menu = document.getElementById('menu')!;
 const home = document.getElementById('home')!;
 
 /** What each mode needs from the shared UI. */
@@ -75,35 +74,32 @@ async function startCity(): Promise<Mode> {
     if (city.count === 1) setHint('Drag things to move them, or to 🗑 to remove them. Tap the grass to call people over.', 6000);
   };
   city.onHint = (text) => (text ? setHint(text) : refreshHint());
+  city.onWater = () => {
+    location.hash = 'ocean';
+    location.reload();
+  };
   return {
     kinds: ['person', 'house', 'car'],
-    emptyHint: 'Draw people, houses and cars on paper, then tap 📷!',
+    emptyHint: 'Draw people, houses and cars on paper, then tap 📷! Tap the pond to visit the ocean 🐠',
     count: () => city.count,
     add: (canvas, kind) => city.startPlacing(canvas, kind),
   };
 }
 
 async function start(which: string) {
-  menu.hidden = true;
-  home.hidden = false;
+  home.hidden = which !== 'ocean';
   buttons.hidden = false;
-  mode = which === 'city' ? await startCity() : await startOcean();
+  mode = which === 'ocean' ? await startOcean() : await startCity();
   refreshHint();
 }
 
-// Start menu. The choice is kept in the URL (#ocean / #city) so a reload stays in the mode.
-menu.addEventListener('click', (e) => {
-  const which = (e.target as HTMLElement).closest<HTMLElement>('[data-mode]')?.dataset.mode;
-  if (!which) return;
-  location.hash = which;
-  start(which);
-});
+// The town is the home screen. Tapping its pond goes to the ocean (#ocean, so a reload
+// stays there), and 🏠 in the ocean comes back to the town.
 home.addEventListener('click', () => {
   location.hash = '';
   location.reload();
 });
-const initial = location.hash.slice(1);
-if (initial === 'ocean' || initial === 'city') start(initial);
+start(location.hash.slice(1));
 
 // The buttons are <label>s for real <input type=file> elements in the page: this is the
 // most reliable way to open the camera / gallery on iOS Safari and Android Chrome.
